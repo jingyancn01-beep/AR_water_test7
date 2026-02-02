@@ -1,0 +1,774 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AR 倒水应用</title>
+
+  <!-- 只引入 A-Frame 核心库 -->
+  <script src="https://aframe.io/releases/1.4.2/aframe.min.js"></script>
+
+  <!-- AR.js -->
+  <script src="https://cdn.jsdelivr.net/gh/AR-js-org/AR.js@3.4.5/aframe/build/aframe-ar.js"></script>
+
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    /* 强制透明背景 */
+    body, html {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: Arial, sans-serif;
+      background: none !important;
+      background-color: transparent !important;
+    }
+
+    /* 强制 canvas 透明 */
+    .a-canvas {
+      background-color: transparent !important;
+    }
+
+    /* 视频置于底层 */
+    video {
+      position: absolute !important;
+      z-index: -1 !important;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    /* AR 场景物理层级 */
+    a-scene {
+      position: absolute !important;
+      top: 0 !important;
+      left: 0 !important;
+      width: 100% !important;
+      height: 100% !important;
+      z-index: 10 !important;
+    }
+
+    /* 启动按钮容器 */
+    #start-overlay {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      z-index: 9999;
+    }
+
+    #start-overlay.hidden {
+      display: none;
+    }
+
+    #start-button {
+      background: white;
+      color: #667eea;
+      border: none;
+      padding: 20px 40px;
+      font-size: 20px;
+      font-weight: bold;
+      border-radius: 50px;
+      cursor: pointer;
+      box-shadow: 0 8px 16px rgba(0, 0, 0, 0.3);
+      transition: all 0.3s ease;
+    }
+
+    #start-button:hover {
+      transform: scale(1.05);
+      box-shadow: 0 12px 24px rgba(0, 0, 0, 0.4);
+    }
+
+    #start-button:active {
+      transform: scale(0.98);
+    }
+
+    .overlay-title {
+      color: white;
+      font-size: 32px;
+      font-weight: bold;
+      margin-bottom: 20px;
+      text-align: center;
+    }
+
+    .overlay-desc {
+      color: rgba(255, 255, 255, 0.9);
+      font-size: 16px;
+      margin-bottom: 40px;
+      text-align: center;
+      max-width: 300px;
+      line-height: 1.5;
+    }
+
+    /* 信息面板 */
+    #info {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      color: white;
+      background: rgba(0, 0, 0, 0.7);
+      padding: 15px;
+      border-radius: 8px;
+      font-size: 14px;
+      z-index: 10001;
+      max-width: 300px;
+      display: none;
+    }
+
+    #info.visible {
+      display: block;
+    }
+
+    /* 倾斜角度指示器 */
+    #tilt-indicator {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      color: white;
+      background: rgba(0, 0, 0, 0.7);
+      padding: 10px;
+      border-radius: 8px;
+      font-size: 16px;
+      font-weight: bold;
+      z-index: 10001;
+      display: none;
+    }
+
+    #tilt-indicator.visible {
+      display: block;
+    }
+
+    /* 错误提示 */
+    #error-message {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      background: rgba(255, 0, 0, 0.9);
+      color: white;
+      padding: 20px;
+      border-radius: 10px;
+      max-width: 80%;
+      z-index: 10002;
+      display: none;
+      text-align: center;
+    }
+
+    #error-message.visible {
+      display: block;
+    }
+
+    .a-enter-vr-button {
+      display: none !important;
+    }
+
+    /* 加载动画 */
+    .loading {
+      color: white;
+      font-size: 18px;
+      margin-top: 20px;
+    }
+
+    .loading::after {
+      content: '...';
+      animation: dots 1.5s steps(4, end) infinite;
+    }
+
+    @keyframes dots {
+      0%, 20% { content: '.'; }
+      40% { content: '..'; }
+      60%, 100% { content: '...'; }
+    }
+  </style>
+</head>
+<body>
+  <!-- 启动覆盖层 -->
+  <div id="start-overlay">
+    <div class="overlay-title">🫖 AR 倒水体验</div>
+    <div class="overlay-desc">
+      向左或向右倾斜手机超过 45° 即可倒水<br>
+      观看蓝色水流效果
+    </div>
+    <button id="start-button">点击开启 AR 体验</button>
+    <div id="loading-text" class="loading" style="display: none;">正在初始化</div>
+  </div>
+
+  <!-- 错误消息 -->
+  <div id="error-message"></div>
+
+  <!-- 信息提示 -->
+  <div id="info">
+    <strong>AR 倒水应用</strong><br>
+    1. 允许摄像头权限<br>
+    2. 向左或向右倾斜手机超过 45° 开始倒水<br>
+    3. 观看蓝色水流效果<br>
+    4. 长按屏幕 1 秒可重置倾斜基准
+  </div>
+
+  <!-- 倾斜角度显示 -->
+  <div id="tilt-indicator">倾斜: 0°</div>
+
+  <!-- AR 场景 -->
+  <a-scene
+    id="ar-scene"
+    embedded
+    arjs="sourceType: webcam; debugUIEnabled: false;"
+    vr-mode-ui="enabled: false"
+    renderer="alpha: true; antialias: true;"
+    style="display: none;">
+
+    <!-- 水壶模型组 - 缩小并远离，防止贴脸 -->
+    <a-entity id="teapot" position="0 -0.5 -2" scale="0.15 0.15 0.15" rotation="0 0 0">
+      <!-- 壶身 -->
+      <a-cylinder
+        id="teapot-body"
+        radius="0.3"
+        height="0.6"
+        color="#8B4513"
+        metalness="0.7"
+        roughness="0.3"
+        position="0 0 0">
+      </a-cylinder>
+
+      <!-- 壶盖 -->
+      <a-cone
+        radius-bottom="0.32"
+        radius-top="0.15"
+        height="0.2"
+        color="#A0522D"
+        metalness="0.7"
+        roughness="0.3"
+        position="0 0.4 0">
+      </a-cone>
+
+      <!-- 壶嘴 -->
+      <a-cone
+        id="spout"
+        radius-bottom="0.08"
+        radius-top="0.05"
+        height="0.4"
+        color="#8B4513"
+        metalness="0.7"
+        roughness="0.3"
+        position="0.35 0.1 0"
+        rotation="0 0 -70">
+      </a-cone>
+
+      <!-- 壶把手 -->
+      <a-torus
+        radius="0.2"
+        radius-tubular="0.04"
+        color="#8B4513"
+        metalness="0.7"
+        roughness="0.3"
+        position="-0.35 0 0"
+        rotation="0 90 0"
+        arc="180">
+      </a-torus>
+    </a-entity>
+
+    <!-- 水杯模型 - 缩小并远离 -->
+    <a-entity id="cup" position="0.8 -0.7 -2" scale="0.15 0.15 0.15">
+      <!-- 杯身 -->
+      <a-cylinder
+        radius="0.15"
+        height="0.4"
+        color="#FFFFFF"
+        opacity="0.3"
+        transparent="true"
+        position="0 0.2 0">
+      </a-cylinder>
+
+      <!-- 杯底 -->
+      <a-cylinder
+        radius="0.15"
+        height="0.02"
+        color="#CCCCCC"
+        position="0 0 0">
+      </a-cylinder>
+
+      <!-- 水面（初始为空） -->
+      <a-cylinder
+        id="water-level"
+        radius="0.14"
+        height="0.01"
+        color="#4488FF"
+        opacity="0.7"
+        transparent="true"
+        position="0 0.02 0"
+        visible="false">
+      </a-cylinder>
+    </a-entity>
+
+    <!-- 水流效果 - 缩小 -->
+    <a-box
+      id="water-stream"
+      width="0.03"
+      height="0.5"
+      depth="0.03"
+      color="#4488FF"
+      opacity="0.7"
+      transparent="true"
+      position="0 -0.4 -2"
+      scale="0.15 0.15 0.15"
+      visible="false">
+    </a-box>
+
+    <!-- AR 相机 -->
+    <a-entity camera look-controls="enabled: false" wasd-controls="enabled: false"></a-entity>
+
+    <!-- 环境光 -->
+    <a-light type="ambient" color="#FFF" intensity="1.0"></a-light>
+
+    <!-- 方向光 -->
+    <a-light type="directional" color="#FFF" intensity="0.8" position="1 2 1"></a-light>
+  </a-scene>
+
+  <script>
+    // ============================================
+    // 错误捕获和调试
+    // ============================================
+    window.addEventListener('error', function(e) {
+      console.error('全局错误:', e.message, e.error);
+      showError('发生错误: ' + e.message);
+    });
+
+    window.addEventListener('unhandledrejection', function(e) {
+      console.error('未处理的 Promise 拒绝:', e.reason);
+      showError('Promise 错误: ' + e.reason);
+    });
+
+    function showError(message) {
+      const errorEl = document.getElementById('error-message');
+      errorEl.textContent = message;
+      errorEl.classList.add('visible');
+
+      setTimeout(() => {
+        errorEl.classList.remove('visible');
+      }, 5000);
+    }
+
+    // ============================================
+    // 全局变量
+    // ============================================
+    let isPouring = false;
+    let hasSpoken = false;
+    let teapot, waterStream, waterLevel, tiltIndicator;
+    let initialGamma = null;
+    let tiltDirection = 0; // -1: 左倾, 1: 右倾, 0: 无倾斜
+    let pourStartTime = 0;
+    let isARStarted = false;
+    const POUR_DURATION = 3000; // 倒水持续 3 秒
+
+    // ============================================
+    // 启动按钮逻辑
+    // ============================================
+    document.getElementById('start-button').addEventListener('click', async () => {
+      console.log('用户点击启动按钮');
+
+      const startButton = document.getElementById('start-button');
+      const loadingText = document.getElementById('loading-text');
+
+      // 显示加载状态
+      startButton.style.display = 'none';
+      loadingText.style.display = 'block';
+
+      try {
+        // 1. 请求陀螺仪权限（iOS 13+）
+        if (typeof DeviceOrientationEvent !== 'undefined' &&
+            typeof DeviceOrientationEvent.requestPermission === 'function') {
+          console.log('请求 iOS 陀螺仪权限');
+
+          try {
+            const permissionState = await DeviceOrientationEvent.requestPermission();
+            if (permissionState !== 'granted') {
+              throw new Error('陀螺仪权限被拒绝');
+            }
+            console.log('陀螺仪权限已获取');
+          } catch (err) {
+            throw new Error('无法获取陀螺仪权限: ' + err.message);
+          }
+        } else {
+          console.log('非 iOS 设备或旧版本，跳过陀螺仪权限请求');
+        }
+
+        // 2. 显示 AR 场景
+        const scene = document.getElementById('ar-scene');
+        scene.style.display = 'block';
+
+        // 3. 等待场景加载
+        await waitForSceneLoaded();
+
+        // 4. 初始化 AR
+        initializeAR();
+
+        // 5. 隐藏启动覆盖层
+        document.getElementById('start-overlay').classList.add('hidden');
+
+        // 6. 显示信息面板
+        document.getElementById('info').classList.add('visible');
+        document.getElementById('tilt-indicator').classList.add('visible');
+
+        console.log('AR 体验已成功启动');
+
+      } catch (error) {
+        console.error('启动失败:', error);
+        showError('启动失败: ' + error.message);
+
+        // 恢复按钮
+        startButton.style.display = 'block';
+        loadingText.style.display = 'none';
+      }
+    });
+
+    // ============================================
+    // 等待场景加载
+    // ============================================
+    function waitForSceneLoaded() {
+      return new Promise((resolve, reject) => {
+        const scene = document.querySelector('a-scene');
+
+        if (!scene) {
+          reject(new Error('找不到 A-Frame 场景'));
+          return;
+        }
+
+        if (scene.hasLoaded) {
+          resolve();
+        } else {
+          scene.addEventListener('loaded', () => {
+            console.log('A-Frame 场景已加载');
+            resolve();
+          }, { once: true });
+
+          // 30 秒超时
+          setTimeout(() => {
+            reject(new Error('场景加载超时'));
+          }, 30000);
+        }
+      });
+    }
+
+    // ============================================
+    // 初始化 AR
+    // ============================================
+    function initializeAR() {
+      try {
+        // 获取场景元素
+        teapot = document.getElementById('teapot');
+        waterStream = document.getElementById('water-stream');
+        waterLevel = document.getElementById('water-level');
+        tiltIndicator = document.getElementById('tilt-indicator');
+
+        if (!teapot || !waterStream || !waterLevel) {
+          throw new Error('无法找到 3D 模型元素');
+        }
+
+        console.log('3D 元素已找到');
+        console.log('水壶位置:', teapot.getAttribute('position'));
+
+        // 初始化陀螺仪
+        initGyroscope();
+
+        // 检测摄像头状态
+        checkCameraStatus();
+
+        isARStarted = true;
+
+      } catch (error) {
+        console.error('AR 初始化失败:', error);
+        showError('AR 初始化失败: ' + error.message);
+      }
+    }
+
+    // ============================================
+    // 检查摄像头状态
+    // ============================================
+    function checkCameraStatus() {
+      navigator.mediaDevices.getUserMedia({ video: true })
+        .then(stream => {
+          console.log('摄像头访问成功');
+          // 立即停止流，只是为了验证权限
+          stream.getTracks().forEach(track => track.stop());
+        })
+        .catch(error => {
+          console.error('摄像头访问失败:', error);
+          let errorMsg = '摄像头访问失败: ';
+
+          if (error.name === 'NotAllowedError') {
+            errorMsg += '权限被拒绝，请在浏览器设置中允许摄像头访问';
+          } else if (error.name === 'NotFoundError') {
+            errorMsg += '未找到摄像头设备';
+          } else if (error.name === 'NotReadableError') {
+            errorMsg += '摄像头正被其他应用占用';
+          } else {
+            errorMsg += error.message;
+          }
+
+          showError(errorMsg);
+        });
+    }
+
+    // ============================================
+    // 初始化陀螺仪监听
+    // ============================================
+    function initGyroscope() {
+      window.addEventListener('deviceorientation', handleOrientation);
+      console.log('陀螺仪监听已启动');
+
+      // 测试陀螺仪是否工作
+      setTimeout(() => {
+        if (initialGamma === null) {
+          console.warn('陀螺仪可能未工作');
+          showError('陀螺仪未检测到数据，请确保设备支持并允许权限');
+        }
+      }, 3000);
+    }
+
+    // ============================================
+    // 处理设备方向变化
+    // ============================================
+    function handleOrientation(event) {
+      if (!isARStarted) return;
+
+      // gamma: 左右倾斜角度 (-90 到 90)
+      // 负值表示向左倾斜，正值表示向右倾斜
+      let gamma = event.gamma;
+
+      // 处理不同的手机持握方式
+      if (gamma === null || gamma === undefined) {
+        console.warn('gamma 值为空');
+        return;
+      }
+
+      // 记录初始角度
+      if (initialGamma === null) {
+        initialGamma = gamma;
+        console.log('初始左右倾斜角度:', initialGamma);
+      }
+
+      // 计算相对倾斜角度
+      let tiltAngle = gamma - initialGamma;
+
+      // 更新倾斜显示
+      if (tiltIndicator) {
+        const direction = tiltAngle < 0 ? '← 左' : '→ 右';
+        tiltIndicator.textContent = `倾斜: ${Math.round(Math.abs(tiltAngle))}° ${direction}`;
+      }
+
+      // 判断是否开始倒水（绝对值超过 45 度）
+      const absTilt = Math.abs(tiltAngle);
+
+      if (absTilt > 45 && !isPouring) {
+        // 记录倾斜方向：负值为左倾，正值为右倾
+        tiltDirection = tiltAngle < 0 ? -1 : 1;
+        startPouring();
+      } else if (absTilt <= 45 && isPouring) {
+        stopPouring();
+      }
+    }
+
+    // ============================================
+    // 开始倒水
+    // ============================================
+    function startPouring() {
+      console.log('开始倒水，倾斜方向:', tiltDirection === -1 ? '左' : '右');
+      isPouring = true;
+      pourStartTime = Date.now();
+
+      // 根据倾斜方向调整旋转角度
+      // 左倾（-1）：正向旋转，右倾（1）：负向旋转
+      const rotationAngle = tiltDirection === -1 ? 70 : -70;
+
+      // 旋转水壶
+      if (teapot) {
+        teapot.setAttribute('animation', {
+          property: 'rotation',
+          to: `0 0 ${rotationAngle}`,
+          dur: 800,
+          easing: 'easeInOutQuad'
+        });
+      }
+
+      // 延迟显示水流效果（等水壶倾斜到位）
+      setTimeout(() => {
+        if (waterStream && isPouring) {
+          waterStream.setAttribute('visible', 'true');
+
+          // 根据倾斜方向调整水流起始位置（世界坐标，z=-2）
+          let streamX, streamY, targetX;
+
+          if (tiltDirection === -1) {
+            // 左倾：水流从水壶左侧出现
+            streamX = -0.06;
+            streamY = -0.48;
+            targetX = 0.8; // 流向右侧杯子
+          } else {
+            // 右倾：水流从水壶右侧出现
+            streamX = 0.05;
+            streamY = -0.48;
+            targetX = 0.8; // 流向右侧杯子
+          }
+
+          waterStream.setAttribute('position', `${streamX} ${streamY} -2`);
+
+          // 添加水流伸缩动画（模拟水流动态）
+          waterStream.setAttribute('animation__scale', {
+            property: 'scale',
+            from: '0.15 0.03 0.15',
+            to: '0.15 0.18 0.15',
+            dur: 600,
+            loop: true,
+            dir: 'alternate',
+            easing: 'linear'
+          });
+
+          // 添加水流向下移动到杯子的动画
+          waterStream.setAttribute('animation__position', {
+            property: 'position',
+            from: `${streamX} ${streamY} -2`,
+            to: `${targetX} -0.65 -2`,
+            dur: 1000,
+            loop: false,
+            easing: 'linear'
+          });
+        }
+      }, 600);
+
+      // 播放语音
+      if (!hasSpoken) {
+        speak('I am pouring water');
+        hasSpoken = true;
+
+        // 5 秒后重置语音状态，允许再次播放
+        setTimeout(() => {
+          hasSpoken = false;
+        }, 5000);
+      }
+
+      // 开始填充水杯动画
+      fillCup();
+    }
+
+    // ============================================
+    // 停止倒水
+    // ============================================
+    function stopPouring() {
+      if (!isPouring) return;
+
+      console.log('停止倒水');
+      isPouring = false;
+
+      // 水壶恢复原位
+      if (teapot) {
+        teapot.setAttribute('animation', {
+          property: 'rotation',
+          to: '0 0 0',
+          dur: 800,
+          easing: 'easeInOutQuad'
+        });
+      }
+
+      // 隐藏水流效果
+      if (waterStream) {
+        waterStream.setAttribute('visible', 'false');
+        waterStream.setAttribute('position', '0 -0.4 -2');
+        waterStream.setAttribute('scale', '0.15 0.15 0.15');
+
+        // 移除动画
+        waterStream.removeAttribute('animation__scale');
+        waterStream.removeAttribute('animation__position');
+      }
+    }
+
+    // ============================================
+    // 填充水杯动画
+    // ============================================
+    function fillCup() {
+      if (!waterLevel) return;
+
+      waterLevel.setAttribute('visible', 'true');
+
+      // 水位上升动画
+      waterLevel.setAttribute('animation__height', {
+        property: 'height',
+        from: 0.01,
+        to: 0.35,
+        dur: POUR_DURATION,
+        easing: 'linear'
+      });
+
+      waterLevel.setAttribute('animation__position', {
+        property: 'position',
+        from: '0 0.02 0',
+        to: '0 0.175 0',
+        dur: POUR_DURATION,
+        easing: 'linear'
+      });
+    }
+
+    // ============================================
+    // 语音播放函数
+    // ============================================
+    function speak(text) {
+      try {
+        if ('speechSynthesis' in window) {
+          const utterance = new SpeechSynthesisUtterance(text);
+          utterance.lang = 'en-US';
+          utterance.rate = 0.9;
+          utterance.pitch = 1.0;
+          utterance.volume = 1.0;
+
+          window.speechSynthesis.speak(utterance);
+          console.log('语音播放:', text);
+        } else {
+          console.log('浏览器不支持语音播放');
+        }
+      } catch (error) {
+        console.error('语音播放失败:', error);
+      }
+    }
+
+    // ============================================
+    // 页面卸载时清理
+    // ============================================
+    window.addEventListener('beforeunload', () => {
+      window.removeEventListener('deviceorientation', handleOrientation);
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    });
+
+    // ============================================
+    // 长按重置倾斜基准
+    // ============================================
+    let touchStartTime = 0;
+    document.addEventListener('touchstart', (e) => {
+      touchStartTime = Date.now();
+    });
+
+    document.addEventListener('touchend', (e) => {
+      if (!isARStarted) return;
+
+      const touchDuration = Date.now() - touchStartTime;
+      // 长按 1 秒重置初始角度
+      if (touchDuration > 1000) {
+        initialGamma = null;
+        showError('已重置倾斜基准');
+      }
+    });
+  </script>
+</body>
+</html>
